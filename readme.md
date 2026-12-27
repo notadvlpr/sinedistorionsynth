@@ -1,4 +1,4 @@
-# 3-Sine Waveshaper Synth
+# SineDistortionSynth
 
 An 8-voice **Cmajor** polyphonic synthesizer built around 3 pure sine oscillators feeding an editable 65-point **waveshaper / wavefolder**, 4 selectable filter topologies (**TPT**, **MS-20**, **Polivoks**, **Moog RK4**), dual ADSR envelopes, and a real-time **WebView UI** (`960×540`, resizable) with a live oscilloscope.
 
