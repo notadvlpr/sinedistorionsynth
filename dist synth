@@ -1,0 +1,277 @@
+desc:3-Sine Waveshaper Subtractive Synth
+
+// --- Oscillators ---
+slider1:0<-24,24,1>Osc 1 Pitch (Semi)
+slider2:1.0<0,1,0.01>Osc 1 Level
+
+slider3:7<-24,24,1>Osc 2 Pitch (Semi)
+slider4:5<-50,50,1>Osc 2 Detune (Cents)
+slider5:0.7<0,1,0.01>Osc 2 Level
+
+slider6:-12<-24,24,1>Osc 3 Pitch (Semi)
+slider7:-5<-50,50,1>Osc 3 Detune (Cents)
+slider8:0.8<0,1,0.01>Osc 3 Level
+
+// --- Shared Waveshaper ---
+slider9:0<0,2,1{Tanh (Tube),Sine Wavefolder,Hard Clip}>Shaper Mode
+slider10:3.0<1,20,0.1>Shaper Drive
+slider11:0.0<-1,1,0.01>Shaper Bias (Even Harmonics)
+
+// --- Filter ---
+slider12:1200<20,18000,1:log>Filter Cutoff (Hz)
+slider13:0.35<0,0.95,0.01>Filter Resonance
+slider14:4000<-8000,8000,1>Filter Env Amount (Hz)
+
+// --- Filter Envelope ---
+slider15:10<1,2000,1:log>Flt Attack (ms)
+slider16:250<1,4000,1:log>Flt Decay (ms)
+slider17:0.2<0,1,0.01>Flt Sustain
+slider18:300<1,4000,1:log>Flt Release (ms)
+
+// --- Amp Envelope & Master ---
+slider19:5<1,2000,1:log>Amp Attack (ms)
+slider20:200<1,4000,1:log>Amp Decay (ms)
+slider21:0.8<0,1,0.01>Amp Sustain
+slider22:250<1,4000,1:log>Amp Release (ms)
+slider23:-6<-36,6,0.1>Master Output (dB)
+
+in_pin:none
+out_pin:Left Output
+out_pin:Right Output
+
+@init
+NUM_VOICES = 8;
+STRIDE = 16; // Memory slots per voice
+voices = 0;  // Base memory pointer
+voice_counter = 0;
+
+// Memory map per voice (v + offset):
+// 0: active (0/1)
+// 1: midi note
+// 2: velocity (0..1)
+// 3: phase 1
+// 4: phase 2
+// 5: phase 3
+// 6: amp stage (0=off, 1=atk, 2=dec, 3=sus, 4=rel)
+// 7: amp val
+// 8: flt stage
+// 9: flt val
+// 10: filter ic1eq
+// 11: filter ic2eq
+// 12: note age (for voice stealing)
+// 13: dc blocker x1
+// 14: dc blocker y1
+
+function ms_to_coeff(ms) (
+  1 - exp(-1 / (max(0.1, ms) * 0.001 * srate));
+);
+
+function fast_tanh(x) local(ex) (
+  x = max(-10, min(10, x));
+  ex = exp(2 * x);
+  (ex - 1) / (ex + 1);
+);
+
+@slider
+// Oscillator pitch ratios
+ratio1 = 2 ^ (slider1 / 12);
+lvl1 = slider2;
+
+ratio2 = 2 ^ ((slider3 + slider4 * 0.01) / 12);
+lvl2 = slider5;
+
+ratio3 = 2 ^ ((slider6 + slider7 * 0.01) / 12);
+lvl3 = slider8;
+
+// Waveshaper
+shaper_mode = slider9;
+drive = slider10;
+bias = slider11;
+
+// Filter
+base_cutoff = slider12;
+res = slider13;
+flt_env_amt = slider14;
+k_res = 2 - 2 * res;
+
+// Filter ADSR rates
+f_atk = ms_to_coeff(slider15);
+f_dec = ms_to_coeff(slider16);
+f_sus = slider17;
+f_rel = ms_to_coeff(slider18);
+
+// Amp ADSR rates
+a_atk = ms_to_coeff(slider19);
+a_dec = ms_to_coeff(slider20);
+a_sus = slider21;
+a_rel = ms_to_coeff(slider22);
+
+master_gain = 10 ^ (slider23 / 20);
+
+@block
+while (midirecv(offset, msg1, msg2, msg3)) (
+  status = msg1 & $xF0;
+  
+  // Note On
+  (status == $x90 && msg3 > 0) ? (
+    note = msg2;
+    vel = msg3 / 127;
+    
+    // Find free voice or steal oldest
+    target_v = -1;
+    oldest_age = 999999999;
+    oldest_v = 0;
+    
+    i = 0;
+    loop(NUM_VOICES,
+      v = voices + i * STRIDE;
+      (v[0] == 0 && target_v == -1) ? target_v = v;
+      (v[12] < oldest_age) ? (
+        oldest_age = v[12];
+        oldest_v = v;
+      );
+      i += 1;
+    );
+    
+    target_v == -1 ? target_v = oldest_v;
+    voice_counter += 1;
+    
+    target_v[0] = 1;
+    target_v[1] = note;
+    target_v[2] = vel;
+    target_v[3] = 0; // Reset phases for punchy transients
+    target_v[4] = 0;
+    target_v[5] = 0;
+    target_v[6] = 1; // Amp Attack
+    target_v[8] = 1; // Flt Attack
+    target_v[12] = voice_counter;
+  ) : 
+  // Note Off
+  (status == $x80 || (status == $x90 && msg3 == 0)) ? (
+    note = msg2;
+    i = 0;
+    loop(NUM_VOICES,
+      v = voices + i * STRIDE;
+      (v[0] == 1 && v[1] == note && v[6] != 4) ? (
+        v[6] = 4; // Amp Release
+        v[8] = 4; // Flt Release
+      );
+      i += 1;
+    );
+  ) :
+  // All Notes Off (CC 123)
+  (status == $xB0 && msg2 == 123) ? (
+    i = 0;
+    loop(NUM_VOICES,
+      v = voices + i * STRIDE;
+      v[0] = 0;
+      v[7] = 0;
+      v[9] = 0;
+      i += 1;
+    );
+  );
+  
+  midisend(offset, msg1, msg2, msg3);
+);
+
+@sample
+out_sum = 0;
+TWO_PI = 2 * $pi;
+
+i = 0;
+loop(NUM_VOICES,
+  v = voices + i * STRIDE;
+  
+  v[0] == 1 ? (
+    // --- 1. Amp Envelope ---
+    a_stage = v[6];
+    a_val = v[7];
+    a_stage == 1 ? (
+      a_val += a_atk * (1.05 - a_val);
+      a_val >= 1.0 ? (a_val = 1.0; v[6] = 2;);
+    ) : a_stage == 2 ? (
+      a_val += a_dec * (a_sus - a_val);
+      abs(a_val - a_sus) < 0.0001 ? v[6] = 3;
+    ) : a_stage == 3 ? (
+      a_val = a_sus;
+    ) : a_stage == 4 ? (
+      a_val += a_rel * (0 - a_val);
+      a_val < 0.0001 ? (
+        a_val = 0;
+        v[0] = 0; // Deactivate voice
+        v[6] = 0;
+      );
+    );
+    v[7] = a_val;
+
+    // --- 2. Filter Envelope ---
+    f_stage = v[8];
+    f_val = v[9];
+    f_stage == 1 ? (
+      f_val += f_atk * (1.05 - f_val);
+      f_val >= 1.0 ? (f_val = 1.0; v[8] = 2;);
+    ) : f_stage == 2 ? (
+      f_val += f_dec * (f_sus - f_val);
+    ) : f_stage == 3 ? (
+      f_val = f_sus;
+    ) : f_stage == 4 ? (
+      f_val += f_rel * (0 - f_val);
+    );
+    v[9] = f_val;
+
+    // --- 3. Three Pure Sine Oscillators ---
+    base_freq = 440 * (2 ^ ((v[1] - 69) / 12));
+    
+    p1 = v[3] + (base_freq * ratio1) / srate;
+    p1 >= 1 ? p1 -= 1;
+    v[3] = p1;
+    
+    p2 = v[4] + (base_freq * ratio2) / srate;
+    p2 >= 1 ? p2 -= 1;
+    v[4] = p2;
+    
+    p3 = v[5] + (base_freq * ratio3) / srate;
+    p3 >= 1 ? p3 -= 1;
+    v[5] = p3;
+    
+    osc_sum = sin(TWO_PI * p1) * lvl1 + 
+              sin(TWO_PI * p2) * lvl2 + 
+              sin(TWO_PI * p3) * lvl3;
+
+    // --- 4. Shared Waveshaper + DC Blocker ---
+    shaped_in = osc_sum * drive + bias;
+    shaper_mode == 0 ? (
+      shaped = fast_tanh(shaped_in);
+    ) : shaper_mode == 1 ? (
+      shaped = sin(shaped_in * $pi * 0.5); // West-coast wavefolder
+    ) : (
+      shaped = max(-1, min(1, shaped_in)); // Hard clip
+    );
+    
+    // Remove DC offset introduced by Shaper Bias
+    dc_out = shaped - v[13] + 0.995 * v[14];
+    v[13] = shaped;
+    v[14] = dc_out;
+
+    // --- 5. Zero-Delay Feedback (TPT) Resonant Low-Pass Filter ---
+    cutoff = max(20, min(srate * 0.45, base_cutoff + f_val * flt_env_amt));
+    g = tan($pi * cutoff / srate);
+    a1 = 1 / (1 + g * (g + k_res));
+    a2 = g * a1;
+    a3 = g * a2;
+    
+    v3 = dc_out - v[11];
+    v1 = a1 * v[10] + a2 * v3;
+    v2 = v[11] + a2 * v[10] + a3 * v3;
+    v[10] = 2 * v1 - v[10];
+    v[11] = 2 * v2 - v[11];
+    
+    // --- 6. Amp VCA ---
+    out_sum += v2 * a_val * v[2];
+  );
+  i += 1;
+);
+
+final_out = out_sum * master_gain * 0.35;
+spl0 = final_out;
+spl1 = final_out;

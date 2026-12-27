@@ -1,0 +1,17 @@
+{
+  "CmajorVersion": 1,
+  "ID": "com.custom.three-sine-waveshaper",
+  "version": "1.0.0",
+  "name": "3-Sine Waveshaper Synth",
+  "description": "8-voice 3-sine subtractive synth with editable waveshaper transfer curve and oscilloscope.",
+  "category": "synth",
+  "manufacturer": "Custom",
+  "isInstrument": true,
+  "source": "SineShaperSynth.cmajor",
+  "view": {
+    "src": "index.js",
+    "width": 960,
+    "height": 540,
+    "resizable": true
+  }
+}

@@ -1,0 +1,619 @@
+graph SineShaperSynth [[ main ]]
+{
+    input event std::midi::Message midiIn;
+
+    // --- Oscillators ---
+    input event float osc1Pitch  [[ name: "Osc 1 Pitch (Semi)",  min: -24,  max: 24,    init: 0,     step: 1    ]];
+    input event float osc1Level  [[ name: "Osc 1 Level",         min: 0,    max: 1,     init: 1.0,   step: 0.01 ]];
+
+    input event float osc2Pitch  [[ name: "Osc 2 Pitch (Semi)",  min: -24,  max: 24,    init: 7,     step: 1    ]];
+    input event float osc2Detune [[ name: "Osc 2 Detune (Cents)",min: -50,  max: 50,    init: 5,     step: 1    ]];
+    input event float osc2Level  [[ name: "Osc 2 Level",         min: 0,    max: 1,     init: 0.7,   step: 0.01 ]];
+
+    input event float osc3Pitch  [[ name: "Osc 3 Pitch (Semi)",  min: -24,  max: 24,    init: -12,   step: 1    ]];
+    input event float osc3Detune [[ name: "Osc 3 Detune (Cents)",min: -50,  max: 50,    init: -5,    step: 1    ]];
+    input event float osc3Level  [[ name: "Osc 3 Level",         min: 0,    max: 1,     init: 0.8,   step: 0.01 ]];
+
+    // --- Shared Editable Waveshaper / Wavefolder ---
+    input event float[65] shaperCurve;
+    input event float shaperMode  [[ name: "Shaper Mode",  min: 0,    max: 1,    init: 0,    step: 1    ]]; // 0=Shaper, 1=Fold
+    input event float shaperDrive [[ name: "Shaper Drive", min: 1.0,  max: 20.0, init: 3.0,  step: 0.1  ]];
+    input event float shaperBias  [[ name: "Shaper Bias",  min: -1.0, max: 1.0,  init: 0.0,  step: 0.01 ]];
+    input event float foldSync    [[ name: "Fold Sync",    min: 0.5,  max: 8.0,  init: 1.0,  step: 0.01 ]];
+    input event float foldDuty    [[ name: "Fold Duty",    min: 0.05, max: 0.95, init: 0.5,  step: 0.01 ]];
+
+    // --- Filter ---
+    input event float filterType   [[ name: "Filter Type",        min: 0,     max: 3,     init: 0,    step: 1    ]]; // 0=TPT, 1=MS-20, 2=Polivoks, 3=Moog RK4
+    input event float filterCutoff [[ name: "Filter Cutoff (Hz)", min: 20,    max: 18000, init: 1200, step: 1    ]];
+    input event float filterRes    [[ name: "Filter Resonance",   min: 0.0,   max: 0.95,  init: 0.35, step: 0.01 ]];
+    input event float filterEnvAmt [[ name: "Filter Env Amount",  min: -8000, max: 8000,  init: 4000, step: 1    ]];
+
+    // --- Filter Envelope ---
+    input event float fltAttack  [[ name: "Flt Attack (ms)",  min: 1, max: 2000, init: 10,  step: 1    ]];
+    input event float fltDecay   [[ name: "Flt Decay (ms)",   min: 1, max: 4000, init: 250, step: 1    ]];
+    input event float fltSustain [[ name: "Flt Sustain",      min: 0, max: 1,    init: 0.2, step: 0.01 ]];
+    input event float fltRelease [[ name: "Flt Release (ms)", min: 1, max: 4000, init: 300, step: 1    ]];
+
+    // --- Amp Envelope & Master ---
+    input event float ampAttack  [[ name: "Amp Attack (ms)",    min: 1,   max: 2000, init: 5,   step: 1    ]];
+    input event float ampDecay   [[ name: "Amp Decay (ms)",     min: 1,   max: 4000, init: 200, step: 1    ]];
+    input event float ampSustain [[ name: "Amp Sustain",        min: 0,   max: 1,    init: 0.8, step: 0.01 ]];
+    input event float ampRelease [[ name: "Amp Release (ms)",   min: 1,   max: 4000, init: 250, step: 1    ]];
+    input event float masterDb   [[ name: "Master Output (dB)", min: -36, max: 6,    init: -6,  step: 0.1  ]];
+
+    // --- Outputs ---
+    output stream float<2> out;
+    output event float[256] scopeData;
+
+    node
+    {
+        midiConverter  = std::midi::MPEConverter;
+        voiceAllocator = std::voices::VoiceAllocator (8);
+        voices         = Voice[8];
+        master         = MasterOut;
+        scope          = Oscilloscope;
+    }
+
+    connection
+    {
+        midiIn -> midiConverter.parseMIDI;
+        midiConverter.eventOut -> voiceAllocator.eventIn;
+        voiceAllocator.voiceEventOut -> voices.eventIn;
+
+        osc1Pitch    -> voices.osc1Pitch;
+        osc1Level    -> voices.osc1Level;
+        osc2Pitch    -> voices.osc2Pitch;
+        osc2Detune   -> voices.osc2Detune;
+        osc2Level    -> voices.osc2Level;
+        osc3Pitch    -> voices.osc3Pitch;
+        osc3Detune   -> voices.osc3Detune;
+        osc3Level    -> voices.osc3Level;
+
+        shaperCurve  -> voices.shaperCurve;
+        shaperMode   -> voices.shaperMode;
+        shaperDrive  -> voices.shaperDrive;
+        shaperBias   -> voices.shaperBias;
+        foldSync     -> voices.foldSync;
+        foldDuty     -> voices.foldDuty;
+
+        filterType   -> voices.filterType;
+        filterCutoff -> voices.filterCutoff;
+        filterRes    -> voices.filterRes;
+        filterEnvAmt -> voices.filterEnvAmt;
+
+        fltAttack    -> voices.fltAttack;
+        fltDecay     -> voices.fltDecay;
+        fltSustain   -> voices.fltSustain;
+        fltRelease   -> voices.fltRelease;
+
+        ampAttack    -> voices.ampAttack;
+        ampDecay     -> voices.ampDecay;
+        ampSustain   -> voices.ampSustain;
+        ampRelease   -> voices.ampRelease;
+
+        masterDb     -> master.masterDb;
+
+        voices.out     -> master.in;
+        master.out     -> out;
+        master.monoOut -> scope.in;
+        scope.scopeData -> scopeData;
+    }
+}
+
+processor Voice
+{
+    input event (std::notes::NoteOn, std::notes::NoteOff) eventIn;
+
+    input event float osc1Pitch, osc1Level;
+    input event float osc2Pitch, osc2Detune, osc2Level;
+    input event float osc3Pitch, osc3Detune, osc3Level;
+
+    input event float[65] shaperCurve;
+    input event float shaperMode, shaperDrive, shaperBias, foldSync, foldDuty;
+
+    input event float filterType, filterCutoff, filterRes, filterEnvAmt;
+
+    input event float fltAttack, fltDecay, fltSustain, fltRelease;
+    input event float ampAttack, ampDecay, ampSustain, ampRelease;
+
+    output stream float out;
+
+    // Parameters
+    float ratio1 = 1.0f, lvl1 = 1.0f;
+    float ratio2 = 1.5f, lvl2 = 0.7f;
+    float ratio3 = 0.5f, lvl3 = 0.8f;
+
+    float o2p = 7.0f, o2d = 5.0f;
+    float o3p = -12.0f, o3d = -5.0f;
+
+    float[65] curve;
+    int shaperModeInt = 0;
+    float drive = 3.0f, bias = 0.0f;
+    float syncAmt = 1.0f, dutyAmt = 0.5f;
+
+    int fltType = 0;
+    float baseCutoff = 1200.0f, res = 0.35f, fltEnvAmt = 4000.0f, kRes = 1.3f;
+
+    float fAtk = 0.01f, fDec = 0.001f, fSus = 0.2f, fRel = 0.001f;
+    float aAtk = 0.01f, aDec = 0.001f, aSus = 0.8f, aRel = 0.001f;
+
+    // Voice state
+    bool active = false;
+    float notePitch = 60.0f;
+    float velocity = 0.0f;
+    float p1 = 0.0f, p2 = 0.0f, p3 = 0.0f;
+
+    int ampStage = 0; // 0=off, 1=atk, 2=dec, 3=sus, 4=rel
+    float ampVal = 0.0f;
+    int fltStage = 0;
+    float fltVal = 0.0f;
+
+    // DC blocker
+    float dcX1 = 0.0f, dcY1 = 0.0f;
+
+    // TPT states
+    float ic1eq = 0.0f, ic2eq = 0.0f;
+
+    // Korg 35 (MS-20) states
+    float k35_s1 = 0.0f, k35_s2 = 0.0f, k35_s3 = 0.0f;
+
+    // Polivoks (Onbetap) states
+    float pv_s1 = 0.0f, pv_s2 = 0.0f;
+
+    // Moog RK4 states
+    float[4] rk_s;
+
+    float msToCoeff (float ms)
+    {
+        return 1.0f - exp (-1.0f / (max (0.1f, ms) * 0.001f * float (processor.frequency)));
+    }
+
+    void initCurve()
+    {
+        for (wrap<65> i)
+        {
+            float x = (float (i) / 32.0f) - 1.0f;
+            curve[i] = tanh (x * 3.0f);
+        }
+    }
+
+    void updateRates()
+    {
+        fAtk = msToCoeff (10.0f);
+        fDec = msToCoeff (250.0f);
+        fRel = msToCoeff (300.0f);
+        aAtk = msToCoeff (5.0f);
+        aDec = msToCoeff (200.0f);
+        aRel = msToCoeff (250.0f);
+    }
+
+    event eventIn (std::notes::NoteOn e)
+    {
+        active = true;
+        notePitch = e.pitch;
+        velocity = e.velocity;
+        p1 = 0.0f; p2 = 0.0f; p3 = 0.0f;
+        ampStage = 1;
+        fltStage = 1;
+    }
+
+    event eventIn (std::notes::NoteOff e)
+    {
+        if (ampStage != 0)
+        {
+            ampStage = 4;
+            fltStage = 4;
+        }
+    }
+
+    event osc1Pitch (float v)  { ratio1 = pow (2.0f, v / 12.0f); }
+    event osc1Level (float v)  { lvl1 = v; }
+
+    event osc2Pitch (float v)  { o2p = v; ratio2 = pow (2.0f, (o2p + o2d * 0.01f) / 12.0f); }
+    event osc2Detune (float v) { o2d = v; ratio2 = pow (2.0f, (o2p + o2d * 0.01f) / 12.0f); }
+    event osc2Level (float v)  { lvl2 = v; }
+
+    event osc3Pitch (float v)  { o3p = v; ratio3 = pow (2.0f, (o3p + o3d * 0.01f) / 12.0f); }
+    event osc3Detune (float v) { o3d = v; ratio3 = pow (2.0f, (o3p + o3d * 0.01f) / 12.0f); }
+    event osc3Level (float v)  { lvl3 = v; }
+
+    event shaperCurve (float[65] c) { curve = c; }
+    event shaperMode (float v)      { shaperModeInt = int (v + 0.5f); }
+    event shaperDrive (float v)     { drive = v; }
+    event shaperBias (float v)      { bias = v; }
+    event foldSync (float v)        { syncAmt = v; }
+    event foldDuty (float v)        { dutyAmt = v; }
+
+    event filterType (float v)   { fltType = int (v + 0.5f); }
+    event filterCutoff (float v) { baseCutoff = v; }
+    event filterRes (float v)    { res = v; kRes = 2.0f - 2.0f * res; }
+    event filterEnvAmt (float v) { fltEnvAmt = v; }
+
+    event fltAttack (float v)  { fAtk = msToCoeff (v); }
+    event fltDecay (float v)   { fDec = msToCoeff (v); }
+    event fltSustain (float v) { fSus = v; }
+    event fltRelease (float v) { fRel = msToCoeff (v); }
+
+    event ampAttack (float v)  { aAtk = msToCoeff (v); }
+    event ampDecay (float v)   { aDec = msToCoeff (v); }
+    event ampSustain (float v) { aSus = v; }
+    event ampRelease (float v) { aRel = msToCoeff (v); }
+
+    // Linear lookup in 65-point custom curve from normalized [0..1]
+    float lookupCurveNorm (float norm01)
+    {
+        float pos = clamp (norm01, 0.0f, 1.0f) * 64.0f;
+        int idx = int (floor (pos));
+        float frac = pos - float (idx);
+        int idxNext = min (idx + 1, 64);
+        return curve.at (idx) * (1.0f - frac) + curve.at (idxNext) * frac;
+    }
+
+    float evalShaperOrFolder (float x)
+    {
+        if (shaperModeInt == 0)
+        {
+            // Standard waveshaper transfer curve
+            return lookupCurveNorm ((x + 1.0f) * 0.5f);
+        }
+
+        // Wavefolder mode: convert input to phasor, speed up (hard sync), wrap, apply duty cycle skew
+        float p = (x * 0.5f + 0.5f) * syncAmt;
+        p = p - floor (p);
+
+        float d = clamp (dutyAmt, 0.05f, 0.95f);
+        float warped = (p < d)
+            ? (p / d) * 0.5f
+            : 0.5f + ((p - d) / (1.0f - d)) * 0.5f;
+
+        return lookupCurveNorm (warped);
+    }
+
+    // --- Korg 35 LPF (MS-20) from vaeffects.lib ---
+    float processKorg35LPF (float x, float cutoff, float sr)
+    {
+        float g = tan (float (pi) * clamp (cutoff, 20.0f, sr * 0.42f) / sr);
+        float G = g / (1.0f + g);
+        float K = res * 1.92f; // scaled safely below self-osc runaway
+        float B3 = (K - K * G) / (1.0f + g);
+        float B2 = -1.0f / (1.0f + g);
+        float alpha0 = 1.0f / max (0.05f, 1.0f - K * G + K * G * G);
+
+        float lp1 = k35_s1 + G * (x - k35_s1);
+        float y1 = (lp1 + k35_s3 * B3 + k35_s2 * B2) * alpha0;
+        float lp3 = k35_s3 + G * (y1 - k35_s3);
+        float lp2 = k35_s2 + G * (K * lp3 - k35_s2);
+
+        // Update states (2 * lp - s)
+        k35_s1 = 2.0f * lp1 - k35_s1;
+        k35_s2 = 2.0f * lp2 - k35_s2;
+        k35_s3 = 2.0f * lp3 - k35_s3;
+
+        // Soft rail guard for high-Q sweeps
+        k35_s1 = clamp (k35_s1, -4.0f, 4.0f);
+        k35_s2 = clamp (k35_s2, -4.0f, 4.0f);
+        k35_s3 = clamp (k35_s3, -4.0f, 4.0f);
+
+        return lp3;
+    }
+
+    // --- Polivoks VCF (OnbetapFilter.hpp) ---
+    float pvTanhish (float x)
+    {
+        float cx = clamp (x, -3.0f, 3.0f);
+        float x2 = cx * cx;
+        return cx * (27.0f + x2) / (27.0f + 9.0f * x2);
+    }
+
+    float pvSatGain (float v)
+    {
+        let kAsymNeg = 0.93f;
+        let kInvAsymNeg = 1.0f / 0.93f;
+        let kSatLeak = 0.05f;
+
+        if (v >= 0.0f)
+        {
+            if (v <= 3.0f)
+            {
+                float v2 = v * v;
+                return (27.0f + v2) / (27.0f + 9.0f * v2);
+            }
+            return (1.0f + kSatLeak * (v - 3.0f)) / v;
+        }
+        float w = v * kInvAsymNeg;
+        if (w >= -3.0f)
+        {
+            float w2 = w * w;
+            return (27.0f + w2) / (27.0f + 9.0f * w2);
+        }
+        return (-kAsymNeg + kSatLeak * (v + 3.0f * kAsymNeg)) / v;
+    }
+
+    float pvSoftLimit (float v)
+    {
+        let kSoftKnee = 3.4f;
+        let kSoftMax  = 4.0f;
+        let kInvSpan  = 1.0f / 0.6f;
+
+        float av = abs (v);
+        if (av <= kSoftKnee) return v;
+        float t = (av - kSoftKnee) * kInvSpan;
+        float lim = kSoftKnee + (kSoftMax - kSoftKnee) * t / (1.0f + t);
+        return v > 0.0f ? lim : -lim;
+    }
+
+    float processPolivoks (float x, float cutoff, float sr)
+    {
+        float fc = clamp (cutoff, 20.0f, sr * 0.245f);
+        float g = tan (float (pi) * fc / sr);
+        // Hardware k spans ~1.02 (Q~1) down past 0 (self-osc)
+        float kEff = 1.02f - res * 1.25f;
+        float xin = 1.2f * x;
+
+        // Pass 1: secant gains predicted from states
+        float n1 = pvSatGain (xin + pv_s2 + kEff * pv_s1);
+        float n2 = pvSatGain (pv_s1);
+        float D = max (0.05f, 1.0f + g * n1 * (kEff + g * n2));
+        float y1 = (pv_s1 - g * n1 * (xin + pv_s2)) / D;
+        float y2 = pv_s2 + g * n2 * y1;
+
+        // Pass 2: refine at solved mids
+        n1 = pvSatGain (xin + y2 + kEff * y1);
+        n2 = pvSatGain (y1);
+        D = max (0.05f, 1.0f + g * n1 * (kEff + g * n2));
+        y1 = (pv_s1 - g * n1 * (xin + pv_s2)) / D;
+        y2 = pv_s2 + g * n2 * y1;
+
+        pv_s1 = 2.0f * y1 - pv_s1;
+        pv_s2 = 2.0f * y2 - pv_s2;
+
+        // Drive-gated state leak (15 Hz pole at full gate)
+        float leak = (float (twoPi) * 15.0f) / sr;
+        float gate = min (abs (xin) * 0.125f, 1.0f);
+        float l = 1.0f - leak * gate;
+        pv_s1 = pvSoftLimit (pv_s1 * l);
+        pv_s2 = pvSoftLimit (pv_s2 * l);
+
+        return y2;
+    }
+
+    // --- Moog Ladder 4th-order Runge-Kutta (RKSimulationModel.h) ---
+    float rkSat (float x)
+    {
+        return clamp (x, -3.0f, 3.0f) * (1.0f / 3.0f) * 3.0f; // linear within ±3.0
+    }
+
+    float[4] rkDeriv (float x, float[4] st, float wc, float r)
+    {
+        float s0 = tanh (st[0] * 0.333333f) * 3.0f;
+        float s1 = tanh (st[1] * 0.333333f) * 3.0f;
+        float s2 = tanh (st[2] * 0.333333f) * 3.0f;
+        float s3 = tanh (st[3] * 0.333333f) * 3.0f;
+
+        float[4] d;
+        d[0] = wc * (tanh ((x - r * st[3]) * 0.333333f) * 3.0f - s0);
+        d[1] = wc * (s0 - s1);
+        d[2] = wc * (s1 - s2);
+        d[3] = wc * (s2 - s3);
+        return d;
+    }
+
+    float processMoogRK4 (float x, float cutoff, float sr)
+    {
+        float wc = float (twoPi) * clamp (cutoff, 20.0f, sr * 0.22f);
+        float r = res * 3.95f;
+        float h = 1.0f / (2.0f * sr); // 2x oversampled step
+
+        for (int sub = 0; sub < 2; sub++)
+        {
+            float[4] d1 = rkDeriv (x, rk_s, wc, r);
+            float[4] tmp;
+            for (wrap<4> i) tmp[i] = rk_s[i] + 0.5f * h * d1[i];
+            float[4] d2 = rkDeriv (x, tmp, wc, r);
+            for (wrap<4> i) tmp[i] = rk_s[i] + 0.5f * h * d2[i];
+            float[4] d3 = rkDeriv (x, tmp, wc, r);
+            for (wrap<4> i) tmp[i] = rk_s[i] + h * d3[i];
+            float[4] d4 = rkDeriv (x, tmp, wc, r);
+
+            for (wrap<4> i)
+                rk_s[i] += (h / 6.0f) * (d1[i] + 2.0f * d2[i] + 2.0f * d3[i] + d4[i]);
+        }
+
+        return rk_s[3];
+    }
+
+    void main()
+    {
+        initCurve();
+        updateRates();
+        ratio2 = pow (2.0f, (o2p + o2d * 0.01f) / 12.0f);
+        ratio3 = pow (2.0f, (o3p + o3d * 0.01f) / 12.0f);
+
+        let twoPiVal = float (twoPi);
+        let sr = float (processor.frequency);
+
+        loop
+        {
+            float sample = 0.0f;
+
+            if (active)
+            {
+                // 1. Amp Envelope
+                if (ampStage == 1)
+                {
+                    ampVal += aAtk * (1.05f - ampVal);
+                    if (ampVal >= 1.0f) { ampVal = 1.0f; ampStage = 2; }
+                }
+                else if (ampStage == 2)
+                {
+                    ampVal += aDec * (aSus - ampVal);
+                    if (abs (ampVal - aSus) < 0.0001f) ampStage = 3;
+                }
+                else if (ampStage == 3)
+                {
+                    ampVal = aSus;
+                }
+                else if (ampStage == 4)
+                {
+                    ampVal += aRel * (0.0f - ampVal);
+                    if (ampVal < 0.0001f)
+                    {
+                        ampVal = 0.0f;
+                        ampStage = 0;
+                        active = false;
+                    }
+                }
+
+                // 2. Filter Envelope
+                if (fltStage == 1)
+                {
+                    fltVal += fAtk * (1.05f - fltVal);
+                    if (fltVal >= 1.0f) { fltVal = 1.0f; fltStage = 2; }
+                }
+                else if (fltStage == 2)
+                {
+                    fltVal += fDec * (fSus - fltVal);
+                }
+                else if (fltStage == 3)
+                {
+                    fltVal = fSus;
+                }
+                else if (fltStage == 4)
+                {
+                    fltVal += fRel * (0.0f - fltVal);
+                }
+
+                // 3. Three Pure Sine Oscillators
+                float baseFreq = 440.0f * pow (2.0f, (notePitch - 69.0f) / 12.0f);
+
+                p1 += (baseFreq * ratio1) / sr;
+                if (p1 >= 1.0f) p1 -= 1.0f;
+                p2 += (baseFreq * ratio2) / sr;
+                if (p2 >= 1.0f) p2 -= 1.0f;
+                p3 += (baseFreq * ratio3) / sr;
+                if (p3 >= 1.0f) p3 -= 1.0f;
+
+                float oscSum = sin (twoPiVal * p1) * lvl1
+                             + sin (twoPiVal * p2) * lvl2
+                             + sin (twoPiVal * p3) * lvl3;
+
+                // 4. Editable Waveshaper / Wavefolder + DC Blocker
+                float shapedIn = oscSum * drive + bias;
+                float shaped = evalShaperOrFolder (shapedIn);
+
+                float dcOut = shaped - dcX1 + 0.995f * dcY1;
+                dcX1 = shaped;
+                dcY1 = dcOut;
+
+                // 5. Selectable Filter Topology
+                float cutoff = clamp (baseCutoff + fltVal * fltEnvAmt, 20.0f, sr * 0.45f);
+                float fltOut = 0.0f;
+
+                if (fltType == 0)
+                {
+                    // Original TPT 2-pole LPF
+                    float g = tan (float (pi) * cutoff / sr);
+                    float a1 = 1.0f / (1.0f + g * (g + kRes));
+                    float a2 = g * a1;
+                    float a3 = g * a2;
+                    float v3 = dcOut - ic2eq;
+                    float v1 = a1 * ic1eq + a2 * v3;
+                    float v2 = ic2eq + a2 * ic1eq + a3 * v3;
+                    ic1eq = 2.0f * v1 - ic1eq;
+                    ic2eq = 2.0f * v2 - ic2eq;
+                    fltOut = v2;
+                }
+                else if (fltType == 1)
+                {
+                    fltOut = processKorg35LPF (dcOut, cutoff, sr);
+                }
+                else if (fltType == 2)
+                {
+                    fltOut = processPolivoks (dcOut, cutoff, sr);
+                }
+                else
+                {
+                    fltOut = processMoogRK4 (dcOut, cutoff, sr);
+                }
+
+                // 6. Amp VCA
+                sample = fltOut * ampVal * velocity;
+            }
+
+            out <- sample;
+            advance();
+        }
+    }
+}
+
+processor MasterOut
+{
+    input stream float in;
+    input event float masterDb;
+    output stream float<2> out;
+    output stream float monoOut;
+
+    float gain = 0.501187f;
+
+    event masterDb (float v) { gain = pow (10.0f, v / 20.0f); }
+
+    void main()
+    {
+        loop
+        {
+            float s = in * gain * 0.35f;
+            out <- float<2> (s, s);
+            monoOut <- s;
+            advance();
+        }
+    }
+}
+
+processor Oscilloscope
+{
+    input stream float in;
+    output event float[256] scopeData;
+
+    float[256] buffer;
+    float prev = 0.0f;
+    bool capturing = false;
+    int writePos = 0;
+    int cooldown = 0;
+
+    void main()
+    {
+        loop
+        {
+            float s = in;
+
+            if (cooldown > 0)
+            {
+                cooldown--;
+            }
+            else if (!capturing)
+            {
+                if (prev <= 0.0f && s > 0.0f)
+                {
+                    capturing = true;
+                    writePos = 0;
+                }
+            }
+
+            if (capturing)
+            {
+                buffer.at (writePos) = s;
+                writePos++;
+
+                if (writePos >= 256)
+                {
+                    scopeData <- buffer;
+                    capturing = false;
+                    cooldown = 1024;
+                }
+            }
+
+            prev = s;
+            advance();
+        }
+    }
+}
